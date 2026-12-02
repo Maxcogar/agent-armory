@@ -6,8 +6,8 @@
 Standing queue of defects in **this plugin**. One file per defect; this index is
 generated from their frontmatter.
 
-**23 open** — 2 critical, 9 serious, 9 moderate, 3 minor.
-0 being investigated, 0 corrected.
+**22 open** — 1 critical, 9 serious, 9 moderate, 3 minor.
+0 being investigated, 1 corrected.
 
 ## How a defect gets here
 
@@ -45,7 +45,7 @@ re-run the generator.
 
 | id | severity | state | what | component |
 |---|---|---|---|---|
-| [EDT-0001](EDT-0001-resuming-a-document-phase-reauthors-its-artifact-from-scra.md) | critical | open | Resuming a document phase re-authors its artifact from scratch | `workflows/expert-lifecycle.js document-phase routing` |
+| [EDT-0001](EDT-0001-resuming-a-document-phase-reauthors-its-artifact-from-scra.md) | critical | corrected (0.5.0) | Resuming a document phase re-authors its artifact from scratch | `workflows/expert-lifecycle.js document-phase routing` |
 | [EDT-0002](EDT-0002-correctionfailedtext-is-read-in-its-temporal-dead-zone-so.md) | critical | open | CORRECTION_FAILED_TEXT is read in its temporal dead zone, so gate escalation throws | `workflows/expert-lifecycle.js gate escalation` |
 | [EDT-0003](EDT-0003-sweepdiscrepancy-compares-location-strings-lexically-so-ho.md) | serious | open | sweepDiscrepancy compares location strings lexically, so honest sweeps fail and narrow ones pass | `workflows/expert-lifecycle.js sweepDiscrepancy` |
 | [EDT-0004](EDT-0004-a-pattern-hit-that-is-not-a-class-member-has-no-honest-dis.md) | serious | open | A pattern hit that is not a class member has no honest disposition | `PHASE_SCHEMA class_sweep contract + expert-correct/SKILL.md` |
