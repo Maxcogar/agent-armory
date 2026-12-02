@@ -1,12 +1,12 @@
 ---
 id: EDT-0002
 title: CORRECTION_FAILED_TEXT is read in its temporal dead zone, so gate escalation throws
-state: open
+state: corrected
 severity: critical
 component: workflows/expert-lifecycle.js gate escalation
 found_in_version: 0.4.1
 found_by: run wf_edb6f323-e2c against Maxcogar/NOVA, 2026-08-27, plugin 0.4.1; independently reproduced in skill eval iteration-1, 2026-08-28 (workspace outside the repo)
-fixed_in: null
+fixed_in: 0.5.0
 ---
 
 # EDT-0002 — CORRECTION_FAILED_TEXT is read in its temporal dead zone, so gate escalation throws
@@ -46,8 +46,18 @@ Fix: `CORRECTION_FAILED_TEXT` moved above the main flow, so it is initialized be
 
 It is implemented on branch `claude/edt-usage-skill-0.5.0` and pinned by `T-34`, whose
 checks were verified to FAIL against the pre-fix source (5 red, no crash) and pass against
-the fixed one. The entry stays **open** deliberately: `skills/expert-defect-correction/`
-requires verification against the deployed copy before a defect is closed, because two
-defects in this plugin previously looked fixed under a full review loop and were not.
-Close it, with `fixed_in:`, once the version is installed and the behavior is exercised
-from the cache.
+the fixed one. The entry stayed open until the fix was verified against the deployed copy, as
+`skills/expert-defect-correction/` requires, because two defects in this plugin previously
+looked fixed under a full review loop and were not.
+
+## Verification against the deployed copy
+
+2026-12-02: 0.5.0 installed from the `claude-armory` marketplace (`claude plugin install
+expert-dev-tools@claude-armory`, cache `~/.claude/plugins/cache/claude-armory/expert-dev-tools/0.5.0/`,
+commit 1e1d0fe; `scripts/preflight-deployment.mjs` verdict CURRENT). The installed
+`workflows/expert-lifecycle.js` was executed whole under Node with the Workflow runtime
+primitives (`args`, `agent`, `phase`, `parallel`, `budget`) stubbed and every dispatch recorded.
+A forced `CORRECTION_FAILED` at the spec gate (round 1, `sweep_underreported`) and at the architecture gate (round 2, `fix_site_regression`) returns a `non_convergence` owner gate carrying the diagnostician's diagnosis. The same run against the 0.4.1 file throws `ReferenceError: Cannot access 'CORRECTION_FAILED_TEXT' before initialization` before the diagnostician is dispatched.
+
+Scope of this verification: the orchestration code is the installed file; the dispatched agents
+were stubs, and the run was on Linux, not through `/expert` with real subagents.
