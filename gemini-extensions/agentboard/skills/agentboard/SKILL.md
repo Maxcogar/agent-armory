@@ -97,7 +97,7 @@ At the start of every session, run these steps in order:
 
 1. **Authenticate if needed** — if only `agentboard_authenticate` and `agentboard_complete_authentication` are visible, run the bootstrap from §1.3
 2. **Health check** -- call `agentboard_health_check` to confirm the cloud service is reachable
-3. **List projects** -- call `agentboard_list_projects` to see existing projects
+3. **List projects** -- call `agentboard_list_projects` to see existing projects (pass `app_id` to see only one app's projects)
 4. **Get next task** -- call `agentboard_get_next_task` with your project ID and agent ID to pick up work
 
 ---
@@ -116,9 +116,9 @@ At the start of every session, run these steps in order:
 
 | Tool | Purpose | Key Parameters |
 |---|---|---|
-| `agentboard_list_projects` | List all projects | None |
+| `agentboard_list_projects` | List projects, across all apps or for one app | `app_id?`: app UUID from `agentboard_list_apps`. With it, only that app's projects are returned; an unknown app UUID returns `[]`; a value that is not a UUID is rejected before any request is made. Without it, every app's projects are returned. Newest first; each row carries its `app_id`. |
 | `agentboard_get_project` | Get project details | `project_id` |
-| `agentboard_create_project` | Create a new project | `agent_id`, `name`, `project_type`, `idea`, `target_project_path?` |
+| `agentboard_create_project` | Create a new project | `app_id` (required; the app the project belongs to, from `agentboard_list_apps`), `agent_id`, `name`, `project_type`, `idea`, `target_project_path?` |
 | `agentboard_advance_phase` | Move to next phase | `project_id`, `agent_id`. **Agents only call this during implementation phases (10-12).** During doc phases (2-9), the human advances the phase after approving the document. |
 | `agentboard_revert_phase` | Go back one phase | `project_id`, `agent_id`. Destructive. |
 
@@ -306,6 +306,7 @@ backlog -----> ready -----> in-progress -----> review -----> done (FINAL)
 
 ```
 agentboard_create_project(
+  app_id="550e8400-e29b-41d4-a716-446655440000",
   agent_id="my-agent",
   name="Website Redesign",
   project_type="new_feature",
@@ -313,6 +314,8 @@ agentboard_create_project(
   target_project_path="/path/to/website-repo"
 )
 ```
+
+`app_id` is required: the project is created under that app. Get it from `agentboard_list_apps`.
 
 This creates: the project at phase 1, all phase documents (templates), and milestone tasks for phases 1-8. Phase 1 milestone is auto-completed; Phase 2 milestone starts as `ready`.
 
