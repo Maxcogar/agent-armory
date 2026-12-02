@@ -1,15 +1,15 @@
 ---
 id: EDT-0002
-title: CORRECTION_FAILED_TEXT is read in its temporal dead zone, so gate escalation throws
+title: Top-level constants are read in their temporal dead zone, so correction-failure escalation and every implement phase throw
 state: open
 severity: critical
-component: workflows/expert-lifecycle.js gate escalation
+component: workflows/expert-lifecycle.js top-level declaration order (gate escalation, implement phase)
 found_in_version: 0.4.1
 found_by: run wf_edb6f323-e2c against Maxcogar/NOVA, 2026-08-27, plugin 0.4.1; independently reproduced in skill eval iteration-1, 2026-08-28 (workspace outside the repo)
 fixed_in: null
 ---
 
-# EDT-0002 — CORRECTION_FAILED_TEXT is read in its temporal dead zone, so gate escalation throws
+# EDT-0002 — Top-level constants are read in their temporal dead zone, so correction-failure escalation and every implement phase throw
 
 ## What happens
 
@@ -23,9 +23,17 @@ cause at all.
 
 ## Impact
 
-Every `CORRECTION_FAILED` verdict from all three document gates routes through
-`gateEscalation()` and reads the constant, so any correction failure crashes the run instead
-of escalating it.
+Two observed crashes, one cause:
+
+- **Correction-failure escalation (0.4.1).** Every `CORRECTION_FAILED` verdict from all three
+  document gates routes through `gateEscalation()` and reads `CORRECTION_FAILED_TEXT`, so any
+  correction failure crashes the run instead of escalating it. Fixed in 0.5.0.
+- **Every implement phase (0.4.1 and 0.5.0).** The implement phase reads
+  `needsActivationRedispatch` on every implementer return, declared below the main flow and
+  never initialized, so every run that reaches implement throws
+  `ReferenceError: Cannot access 'needsActivationRedispatch' before initialization` and no
+  run can complete. On 0.4.1 this sat behind the first crash; it is the live crash on 0.5.0.
+  Found 2026-12-02 (see Fix status).
 
 Correction (2026-12-02): this section originally said every `NON_CONVERGENCE` crashed too.
 It did not. `gateEscalation()` reads the constant only on the `CORRECTION_FAILED` branch;
@@ -69,8 +77,9 @@ could not see the second.
   hoisted function or top-level arrow the flow calls (followed transitively), at a source
   line before its declaration. The workflow is one script body run top to bottom, so such a
   read is in the binding's temporal dead zone.
-- Scope: `workflows/expert-lifecycle.js`, the only workflow script in the plugin; all 53
-  top-level lexical bindings, against all 26 hoisted functions and 6 top-level arrows.
+- Scope: `workflows/expert-lifecycle.js`, the only workflow script in the plugin; all 54
+  top-level lexical bindings (including `export const meta`, which has no reads), against
+  all 26 hoisted functions and 6 top-level arrows.
   Comments and string contents were blanked first so prose does not count as a read.
 - Sites found on 0.5.0: one, `needsActivationRedispatch`. Three candidates the first pass
   flagged (`reviewRecords`, `dispositions`, `feedbackEsc`, via `report()`) are reads inside
@@ -83,13 +92,19 @@ could not see the second.
 
 **Checks (0.5.1), `T-35`, by position and execution rather than by name.**
 
-- (a) No column-0 `const`/`let`/`class` after the main flow's last column-0 `return`.
-  Covers every binding declared below the flow. Does not cover a binding declared inside
-  the flow and read earlier by a hoisted function. A negative case proves it can fail.
-- (b) The whole workflow body executed in file order, as the Workflow runtime runs it,
-  from: an implement ledger whose implementer halts with a stop report; a spec ledger
-  driven to `CORRECTION_FAILED`; and a bare run entering each of the seven phases. Each run
-  must raise no `ReferenceError`. Covers exactly the paths those runs reach.
+- (a) Below the main flow's terminal `return`, the file may hold only blank lines, comment
+  lines, and `function` / `async function` declarations whose header and closing brace are
+  at column 0. Any other line fails, whatever its syntax (`const`, `let`, `class`, `var`,
+  `export const`, an indented top-level statement). It relies on the file's column-0
+  convention for top-level code and fails, rather than passes, where that is broken. It
+  does not cover a binding declared inside the flow and read earlier by a hoisted function.
+  Six negative cases, one per form named, prove it can fail.
+- (b) The whole workflow body executed in file order, as the Workflow runtime runs it, with
+  every stubbed agent return shaped to the schema it is dispatched with: an implement ledger
+  whose implementer halts with an `ENVIRONMENT-BLOCKED` stop report (ends at the
+  `risk_override` gate); a spec ledger driven to `CORRECTION_FAILED` (ends at
+  `non_convergence` with a diagnosis); and a bare run entering each of the seven phases. Each
+  run must raise no `ReferenceError`. Covers exactly the paths those runs reach.
 - Shown red on the pre-fix source and green after: on 0.5.0, (a) and the implement runs
   fail; on 0.4.1, (a), the implement runs and the `CORRECTION_FAILED` run fail; all pass
   on 0.5.1.

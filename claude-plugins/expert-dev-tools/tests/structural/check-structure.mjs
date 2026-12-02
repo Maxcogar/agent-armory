@@ -505,6 +505,23 @@ check('T-18 the scope check is dispatched to the verifier under one label',
     // guessed by widening the normalizer. Each entry names the exact baseline label
     // and the exact label that supersedes it, with the finding that forced the swap.
     const REPLACED_BY_STRENGTHENING = [
+      // ---- 0.5.1 review round 1, finding 1: T-35(a) matched only column-0 const/let/class,
+      // so `export const` or an indented top-level const below the flow passed, while the
+      // label claimed every binding. Replaced by a whitelist of what may follow the flow,
+      // with one negative case per form, so an unlisted form fails rather than passes.
+      {
+        was: 'T-' + "35 no top-level const/let/class is declared after the main flow's final return${late && late.length ? ",
+        now: 'T-' + "35 below the main flow's final return there are only hoisted function declarations, comments and blank lines${late && late.length ? ",
+        why: 'the old predicate recognized three column-0 keywords; the new one fails on any '
+             + 'line below the flow that is not a function declaration, comment or blank, which '
+             + 'is a superset of everything the old one caught.',
+      },
+      {
+        was: 'T-' + '35-neg the position check FAILS on a source with a const appended after the final return (it can fail)',
+        now: 'T-' + '35-neg the position check FAILS on a source with "${form}" appended below the final return',
+        why: 'one negative case became six, one per form the check claims to catch; the '
+             + 'original const case is the first of them.',
+      },
       // ---- expert-usage skill added: T-A1 traded a bare population count for the
       // population itself. `skills.length === 10` passes when one skill is deleted and
       // an unrelated one added, which is the loss it existed to catch; and the stated
@@ -2674,23 +2691,50 @@ check('T-24 scope-check: no time-based exemption in the scope rules (semantic, r
 {
   const wf = rd('workflows/expert-lifecycle.js').replace(/\r\n/g, '\n');
 
-  // (a) Static, total for its form: no column-0 const/let/class after the last column-0
-  // `return` (the main flow's terminal statement). Covers every binding declared below
-  // the flow. Does NOT cover a binding declared inside the flow and read earlier by a
-  // hoisted function; (b) covers that on the paths it executes.
-  const lateLexicals = (src) => {
+  // (a) Static, by position. After the main flow's terminal statement (the last line that
+  // starts with `return` at column 0) the file may hold ONLY: blank lines, comment lines,
+  // and hoisted `function` / `async function` declarations whose header is at column 0 and
+  // whose closing `}` is at column 0. Any other line there fails: `const`, `let`, `class`,
+  // `var`, `export const`, an indented top-level statement, an expression. This is a
+  // whitelist, so a form nobody listed fails rather than passes.
+  // Covers: every top-level binding declared below the flow, in any syntax.
+  // Relies on: this file's column-0 convention for top-level code and function closers;
+  // where that convention is broken the check fails (closed), it does not pass.
+  // Does NOT cover: a binding declared INSIDE the flow and read earlier by a hoisted
+  // function; (b) covers that on the paths it executes.
+  const tailIntruders = (src) => {
     const ls = src.split('\n');
     let last = -1;
     ls.forEach((l, i) => { if (/^return\b/.test(l)) last = i; });
     if (last < 0) return null;
-    return ls.map((l, i) => (i > last && /^(const|let|class)\s/.test(l) ? `${i + 1}: ${l.slice(0, 60)}` : null)).filter(Boolean);
+    // the terminal statement may continue onto following lines until its brackets balance
+    let depth = 0, i = last;
+    for (; i < ls.length; i++) {
+      for (const c of ls[i]) { if ('([{'.includes(c)) depth++; else if (')]}'.includes(c)) depth--; }
+      if (depth <= 0) break;
+    }
+    const bad = [];
+    let inFn = false;
+    for (let k = i + 1; k < ls.length; k++) {
+      const l = ls[k];
+      if (inFn) { if (/^\}\s*$/.test(l)) inFn = false; continue; }
+      if (/^\s*$/.test(l) || /^\s*(\/\/|\/\*|\*)/.test(l)) continue;
+      if (/^(async\s+)?function[\s*]/.test(l)) { if (!/^\}\s*$/.test(l.replace(/^.*\{\s*/, '')) || !/\{/.test(l)) inFn = true; if (/\}\s*$/.test(l) && /\{/.test(l)) inFn = false; continue; }
+      bad.push(`${k + 1}: ${l.slice(0, 60)}`);
+    }
+    if (inFn) bad.push('EOF: a function below the flow has no column-0 closing brace');
+    return bad;
   };
-  const late = lateLexicals(wf);
-  check(`T-35 no top-level const/let/class is declared after the main flow's final return${late && late.length ? ` (found ${late.join('; ')})` : ''}`,
+  const late = tailIntruders(wf);
+  check(`T-35 below the main flow's final return there are only hoisted function declarations, comments and blank lines${late && late.length ? ` (found ${late.join('; ')})` : ''}`,
     Array.isArray(late) && late.length === 0);
-  const neg = lateLexicals(wf + '\nconst T35_PROBE = 1\n');
-  check('T-35-neg the position check FAILS on a source with a const appended after the final return (it can fail)',
-    Array.isArray(neg) && Array.isArray(late) && neg.length === late.length + 1 && neg[neg.length - 1].includes('T35_PROBE'));
+  // Negative cases: each form must be caught (the check can fail, for every form named above).
+  for (const [form, probe] of [['const', 'const T35_PROBE = 1'], ['let', 'let T35_PROBE = 1'], ['class', 'class T35_PROBE {}'],
+    ['var', 'var T35_PROBE = 1'], ['export const', 'export const T35_PROBE = 1'], ['indented const', '  const T35_PROBE = 1']]) {
+    const neg = tailIntruders(wf + '\n' + probe + '\n');
+    check(`T-35-neg the position check FAILS on a source with "${form}" appended below the final return`,
+      Array.isArray(neg) && Array.isArray(late) && neg.length === late.length + 1 && neg[neg.length - 1].includes('T35_PROBE'));
+  }
 
   // (b) Execution, in file order: the whole workflow body run as the Workflow runtime
   // runs it ("use strict", export stripped, args/agent/phase/parallel/budget supplied),
@@ -2712,14 +2756,16 @@ check('T-24 scope-check: no time-based exemption in the scope rules (semantic, r
   const isRef = (x) => !!x.err && x.err.name === 'ReferenceError';
   const sweepEmpty = { feedback_dispositions: [] };
 
-  // implement: the implementer halts with an honest STOP REPORT. Reaches the
-  // skill-activation check, which is where 0.5.0 threw.
+  // implement: the implementer halts with an honest ENVIRONMENT-BLOCKED STOP REPORT. Every
+  // stub return below is shaped to the schema the workflow dispatches with (PHASE_SCHEMA,
+  // DIAGNOSIS_SCHEMA), so the run follows a path a real return can take. This one reaches
+  // the skill-activation check, which is where 0.5.0 threw.
   const impl = await runFlow({ phase: 'implement', revision: 20, task: 't', task_verbatim: 'Build it.', artifact_index: [
     { role: 'spec', path: SPEC, sha256: HEX, approved_by_owner: true },
     { role: 'architecture', path: ARCH, sha256: HEX },
     { role: 'plan', path: PLAN, sha256: HEX, step_ids: ['S1'], element_count: 1, files_count: 1 }] },
   { 'feedback-sweep': sweepEmpty,
-    implement: { status: 'halted', stop_report: { category: 'environment_blocked', detail: 'stub' }, skill_activation: 'Launching skill: expert-dev-tools:expert-implement' } },
+    implement: { status: 'halted', stop_report: { category: 'ENVIRONMENT-BLOCKED', step: 'S1', asserted: 'the build tool is installed', observed: 'command not found', recommendation: 'install the build tool' }, skill_activation: 'Launching skill: expert-dev-tools:expert-implement' } },
   { plan_path: PLAN });
   check(`T-35 exec: the implement phase runs past the skill-activation check without a ReferenceError${impl.err ? ` (threw ${impl.err.name}: ${impl.err.message})` : ''}`,
     impl.dispatched.includes('implement') && !impl.err && !!impl.r);
@@ -2730,12 +2776,12 @@ check('T-24 scope-check: no time-based exemption in the scope rules (semantic, r
     'feedback-sweep': sweepEmpty,
     // an authoring answer too, so a source that re-authors on resume (pre-EDT-0001)
     // still reaches the gate rather than passing this check by never getting there
-    spec: { status: 'complete', artifact_path: SPEC },
+    spec: { status: 'completed', artifact_path: SPEC },
     'review:spec:r1': { verdict: 'NEEDS_FIXES', findings: [{ classification: 'incomplete', standard: 'ISO/IEC/IEEE 29148 Complete', location: `${SPEC}:10-12` }] },
-    'revise:spec': { status: 'complete', sections_rederived: [{ location: `${SPEC}:10-14`, source: 'owner request', finding: 'f1',
+    'revise:spec': { status: 'completed', sections_rederived: [{ location: `${SPEC}:10-14`, source: 'owner request', finding: 'f1',
       class_sweep: { searched: true, pattern: 'TBD', scope: SPEC, found: [`${SPEC}:10-14`], sites_changed: [`${SPEC}:10-14`] } }] },
     'sweep-rerun': { checks: [{ cited_claim: 'TBD', re_execution: `${SPEC}:10-14, ${SPEC}:40-40`, match: true }] },
-    diagnose: { diagnosis: { root_cause: 'stub', responsible_component: 'stub' } },
+    diagnose: { diagnosis: { problem: 'stub problem', root_cause: 'stub root cause', classification: 'owner_owned' } },
   });
   check(`T-35 exec: a forced CORRECTION_FAILED escalates with a diagnosis, no ReferenceError${cf.err ? ` (threw ${cf.err.name}: ${cf.err.message})` : ''}`,
     !cf.err && !!(cf.r && cf.r.gate && cf.r.gate.diagnosis));
