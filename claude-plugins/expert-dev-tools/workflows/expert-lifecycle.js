@@ -76,15 +76,30 @@ const GATE = {
 
 // EDT-0002: declared here, ABOVE the main flow, because gateEscalation() is hoisted and is
 // called from the spec gate (the first document gate) hundreds of lines before this point
-// in source order. Declared below the flow, as it was, every CORRECTION_FAILED and
-// NON_CONVERGENCE read it in its temporal dead zone and threw ReferenceError — before the
-// diagnostician could be dispatched, so a failed run produced no root cause at all.
+// in source order. Declared below the flow, as it was, every CORRECTION_FAILED escalation
+// read it in its temporal dead zone and threw ReferenceError — before the diagnostician
+// could be dispatched, so a failed run produced no root cause at all. (NON_CONVERGENCE
+// never reads it and was not affected.)
+//
+// The rule this is one instance of: this file is ONE script body run top to bottom, so a
+// top-level const/let/class is uninitialized until execution reaches it. Nothing below the
+// main flow's final `return` is ever reached. Top-level bindings therefore live above the
+// main flow; only hoisted `function` declarations may sit below it. Structural T-35 fails
+// on any const/let/class after that return, and executes the flow to catch the rest.
 const CORRECTION_FAILED_TEXT = {
   fix_site_regression: 'a correction broke the section it edited',
   unclosed_class: 'a correction closed the named instance and the same standard was violated elsewhere',
   sweep_underreported: "a correction's class sweep, re-executed independently, returned sites the correction did not report",
   found_left_silently_open: 'a correction found class sites it neither changed, escalated, nor declared open',
 }
+
+// Only an unverified echo earns the single explicit re-dispatch; an "Unknown
+// skill" error re-dispatches nothing — retrying an impossible activation is not
+// a remedy, and imitation is not a fallback. Declared here, above the main flow,
+// for the same reason as CORRECTION_FAILED_TEXT (EDT-0002 class): the implement
+// phase reads it, and below the flow it was never initialized, so every implement
+// return threw ReferenceError. skillActivationFault is a hoisted declaration.
+const needsActivationRedispatch = (impl) => { const f = skillActivationFault(impl); return !!f && f.kind === 'unverified' }
 
 // ---------------------------------------------------------------------------
 // Schemas (kept to the load-bearing fields per architecture C4)
@@ -1199,10 +1214,8 @@ function skillActivationFault(impl) {
     return { kind: 'unverified', reason: 'skill_activation does not quote the Skill tool result\'s "Launching skill:" line, so the echo does not demonstrate a real activation' }
   return null
 }
-// Only an unverified echo earns the single explicit re-dispatch; an "Unknown
-// skill" error re-dispatches nothing — retrying an impossible activation is not
-// a remedy, and imitation is not a fallback.
-const needsActivationRedispatch = (impl) => { const f = skillActivationFault(impl); return !!f && f.kind === 'unverified' }
+// needsActivationRedispatch is declared above the main flow (EDT-0002 class): it is
+// read by the implement phase, which runs before this point in source order.
 // The owner gate for each fault kind. unknown_skill is an environment defect
 // (the ENVIRONMENT-BLOCKED routing convention: risk_override); a persistently
 // unverified echo is a control that could not be confirmed to have run

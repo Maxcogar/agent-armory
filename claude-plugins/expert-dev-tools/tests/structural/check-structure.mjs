@@ -2621,7 +2621,8 @@ check('T-24 scope-check: no time-based exemption in the scope rules (semantic, r
 
   // EDT-0002: gateEscalation() is hoisted and is called from the first document gate.
   // Declared below the main flow, the constant it reads is in its temporal dead zone and
-  // every CORRECTION_FAILED / NON_CONVERGENCE threw before the diagnostician could run.
+  // every CORRECTION_FAILED escalation threw before the diagnostician could run. This pins
+  // one name; T-35 covers the class.
   const declLine = lines.findIndex((l) => l.startsWith('const CORRECTION_FAILED_TEXT')) + 1;
   const callLines = lines.map((l, i) => (/await gateEscalation\(/.test(l) ? i + 1 : 0)).filter(Boolean);
   check(`T-34 CORRECTION_FAILED_TEXT is declared before every gateEscalation call (decl ${declLine}, first call ${callLines[0] || '?'})`,
@@ -2659,6 +2660,91 @@ check('T-24 scope-check: no time-based exemption in the scope rules (semantic, r
     const between = start >= 0 && authoring > start ? wf.slice(start, authoring) : '';
     check(`T-34 the ${cur} phase consults registeredArtifact before authoring (resume must not re-author)`,
       between.includes(`registeredArtifact('${role}')`));
+  }
+}
+
+// ---- T-35: the EDT-0002 class — top-level bindings read before initialization ----
+// EDT-0002 was one instance of a class: the workflow is one script body run top to
+// bottom, so a top-level const/let/class is uninitialized until execution reaches its
+// declaration. Anything declared below the main flow's final `return` is never
+// initialized during a segment, and any read of it, from the flow or from a hoisted
+// function, throws ReferenceError. T-34 checked one name; 0.5.0 shipped with a second
+// (needsActivationRedispatch, read by the implement phase). These checks are by
+// position and by execution, never by name.
+{
+  const wf = rd('workflows/expert-lifecycle.js').replace(/\r\n/g, '\n');
+
+  // (a) Static, total for its form: no column-0 const/let/class after the last column-0
+  // `return` (the main flow's terminal statement). Covers every binding declared below
+  // the flow. Does NOT cover a binding declared inside the flow and read earlier by a
+  // hoisted function; (b) covers that on the paths it executes.
+  const lateLexicals = (src) => {
+    const ls = src.split('\n');
+    let last = -1;
+    ls.forEach((l, i) => { if (/^return\b/.test(l)) last = i; });
+    if (last < 0) return null;
+    return ls.map((l, i) => (i > last && /^(const|let|class)\s/.test(l) ? `${i + 1}: ${l.slice(0, 60)}` : null)).filter(Boolean);
+  };
+  const late = lateLexicals(wf);
+  check(`T-35 no top-level const/let/class is declared after the main flow's final return${late && late.length ? ` (found ${late.join('; ')})` : ''}`,
+    Array.isArray(late) && late.length === 0);
+  const neg = lateLexicals(wf + '\nconst T35_PROBE = 1\n');
+  check('T-35-neg the position check FAILS on a source with a const appended after the final return (it can fail)',
+    Array.isArray(neg) && Array.isArray(late) && neg.length === late.length + 1 && neg[neg.length - 1].includes('T35_PROBE'));
+
+  // (b) Execution, in file order: the whole workflow body run as the Workflow runtime
+  // runs it ("use strict", export stripped, args/agent/phase/parallel/budget supplied),
+  // from ledgers that drive the paths where each known instance was read. A
+  // ReferenceError on any of them is this class. Covers exactly these paths.
+  const AsyncFn = Object.getPrototypeOf(async function () {}).constructor;
+  const body = '"use strict";\n' + wf.replace(/^export /gm, '');
+  const HEX = 'a'.repeat(64);
+  const SPEC = 'docs/specs/s.md', ARCH = 'docs/architecture/a.md', PLAN = 'docs/plans/p.md';
+  const runFlow = async (ledger, answers, extra = {}) => {
+    const dispatched = [];
+    const agent = async (_p, o = {}) => { dispatched.push(o.label); return Object.prototype.hasOwnProperty.call(answers, o.label) ? answers[o.label] : null; };
+    try {
+      const r = await new AsyncFn('args', 'agent', 'phase', 'parallel', 'budget', body)(
+        { ledger, ...extra }, agent, () => {}, async (fs) => Promise.all(fs.map((f) => f())), { spent: () => 0 });
+      return { r, dispatched, err: null };
+    } catch (e) { return { r: null, dispatched, err: e }; }
+  };
+  const isRef = (x) => !!x.err && x.err.name === 'ReferenceError';
+  const sweepEmpty = { feedback_dispositions: [] };
+
+  // implement: the implementer halts with an honest STOP REPORT. Reaches the
+  // skill-activation check, which is where 0.5.0 threw.
+  const impl = await runFlow({ phase: 'implement', revision: 20, task: 't', task_verbatim: 'Build it.', artifact_index: [
+    { role: 'spec', path: SPEC, sha256: HEX, approved_by_owner: true },
+    { role: 'architecture', path: ARCH, sha256: HEX },
+    { role: 'plan', path: PLAN, sha256: HEX, step_ids: ['S1'], element_count: 1, files_count: 1 }] },
+  { 'feedback-sweep': sweepEmpty,
+    implement: { status: 'halted', stop_report: { category: 'environment_blocked', detail: 'stub' }, skill_activation: 'Launching skill: expert-dev-tools:expert-implement' } },
+  { plan_path: PLAN });
+  check(`T-35 exec: the implement phase runs past the skill-activation check without a ReferenceError${impl.err ? ` (threw ${impl.err.name}: ${impl.err.message})` : ''}`,
+    impl.dispatched.includes('implement') && !impl.err && !!impl.r);
+
+  // spec gate: a correction whose class sweep, re-executed independently, returns a site
+  // it did not report -> CORRECTION_FAILED -> gateEscalation, where 0.4.1 threw.
+  const cf = await runFlow({ phase: 'spec', revision: 14, task: 't', task_verbatim: 'Build it.', artifact_index: [{ role: 'spec', path: SPEC, sha256: HEX }] }, {
+    'feedback-sweep': sweepEmpty,
+    // an authoring answer too, so a source that re-authors on resume (pre-EDT-0001)
+    // still reaches the gate rather than passing this check by never getting there
+    spec: { status: 'complete', artifact_path: SPEC },
+    'review:spec:r1': { verdict: 'NEEDS_FIXES', findings: [{ classification: 'incomplete', standard: 'ISO/IEC/IEEE 29148 Complete', location: `${SPEC}:10-12` }] },
+    'revise:spec': { status: 'complete', sections_rederived: [{ location: `${SPEC}:10-14`, source: 'owner request', finding: 'f1',
+      class_sweep: { searched: true, pattern: 'TBD', scope: SPEC, found: [`${SPEC}:10-14`], sites_changed: [`${SPEC}:10-14`] } }] },
+    'sweep-rerun': { checks: [{ cited_claim: 'TBD', re_execution: `${SPEC}:10-14, ${SPEC}:40-40`, match: true }] },
+    diagnose: { diagnosis: { root_cause: 'stub', responsible_component: 'stub' } },
+  });
+  check(`T-35 exec: a forced CORRECTION_FAILED escalates with a diagnosis, no ReferenceError${cf.err ? ` (threw ${cf.err.name}: ${cf.err.message})` : ''}`,
+    !cf.err && !!(cf.r && cf.r.gate && cf.r.gate.diagnosis));
+
+  // every phase entry, with no agent answers: whatever else a bare run does, it must not
+  // read an uninitialized binding on the way.
+  for (const ph of ['intake', 'spec', 'architecture', 'plan', 'implement', 'ground_truth', 'closeout']) {
+    const x = await runFlow({ phase: ph, revision: 1, task: 't', task_verbatim: 'Build it.', artifact_index: [] }, { 'feedback-sweep': sweepEmpty });
+    check(`T-35 exec: a bare run entering ${ph} reads no binding before its initialization${isRef(x) ? ` (threw ${x.err.message})` : ''}`, !isRef(x));
   }
 }
 

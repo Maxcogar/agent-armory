@@ -23,9 +23,15 @@ cause at all.
 
 ## Impact
 
-Every `CORRECTION_FAILED` verdict and every `NON_CONVERGENCE` from all three document gates
-routes through `gateEscalation()`. The lifecycle therefore completes only when an artifact
-passes review cleanly; any correction failure crashes the run instead of escalating it.
+Every `CORRECTION_FAILED` verdict from all three document gates routes through
+`gateEscalation()` and reads the constant, so any correction failure crashes the run instead
+of escalating it.
+
+Correction (2026-12-02): this section originally said every `NON_CONVERGENCE` crashed too.
+It did not. `gateEscalation()` reads the constant only on the `CORRECTION_FAILED` branch;
+the `NON_CONVERGENCE` branch does not touch it, and a five-round non-convergence on 0.4.1
+escalates normally when executed. The comment above the declaration repeated the same
+overstatement and is corrected in 0.5.1.
 
 ## Evidence
 
@@ -42,12 +48,52 @@ correctly in the field.
 
 ## Fix status
 
-Fix: `CORRECTION_FAILED_TEXT` moved above the main flow, so it is initialized before the first `gateEscalation()` call rather than read in its temporal dead zone.
+**0.5.0 (named instance).** `CORRECTION_FAILED_TEXT` moved above the main flow, so it is
+initialized before the first `gateEscalation()` call. Pinned by `T-34`. Verified from the
+installed 0.5.0 cache on 2026-12-02: a forced correction failure at the spec and
+architecture gates escalates with a diagnosis instead of throwing.
 
-It is implemented on branch `claude/edt-usage-skill-0.5.0` and pinned by `T-34`, whose
-checks were verified to FAIL against the pre-fix source (5 red, no crash) and pass against
-the fixed one. The entry stays **open** deliberately: `skills/expert-defect-correction/`
-requires verification against the deployed copy before a defect is closed, because two
-defects in this plugin previously looked fixed under a full review loop and were not.
-Close it, with `fixed_in:`, once the version is installed and the behavior is exercised
-from the cache.
+**0.5.0 left a twin of the same class live.** An independent check on 2026-12-02 found it,
+and it was then reproduced by execution from the installed 0.5.0 cache:
+`const needsActivationRedispatch` was declared at `expert-lifecycle.js:1205`, below the main
+flow's final `return` at `:1062`, and read by the implement phase at `:824` and `:861`.
+Every implement return therefore threw
+`ReferenceError: Cannot access 'needsActivationRedispatch' before initialization`, so no
+0.5.0 run can complete the implement phase. It was present in 0.4.1 as well (declared at
+`:1174`, read at `:787` and `:824`), behind the named instance. T-34 pinned one name, so it
+could not see the second.
+
+**Class sweep (0.5.1).**
+
+- Pattern: a top-level `const`/`let`/`class` binding read, by the main flow directly or by a
+  hoisted function or top-level arrow the flow calls (followed transitively), at a source
+  line before its declaration. The workflow is one script body run top to bottom, so such a
+  read is in the binding's temporal dead zone.
+- Scope: `workflows/expert-lifecycle.js`, the only workflow script in the plugin; all 53
+  top-level lexical bindings, against all 26 hoisted functions and 6 top-level arrows.
+  Comments and string contents were blanked first so prose does not count as a read.
+- Sites found on 0.5.0: one, `needsActivationRedispatch`. Three candidates the first pass
+  flagged (`reviewRecords`, `dispositions`, `feedbackEsc`, via `report()`) are reads inside
+  the body of the top-level arrow `underCoveredVerifierGate`, which is first called after
+  all three are initialized; not sites.
+- Sites found on 0.4.1, as a check that the sweep finds what is known: two,
+  `CORRECTION_FAILED_TEXT` and `needsActivationRedispatch`.
+- Sites changed: `needsActivationRedispatch`, moved above the main flow next to
+  `CORRECTION_FAILED_TEXT`. The sweep returns no sites after the change.
+
+**Checks (0.5.1), `T-35`, by position and execution rather than by name.**
+
+- (a) No column-0 `const`/`let`/`class` after the main flow's last column-0 `return`.
+  Covers every binding declared below the flow. Does not cover a binding declared inside
+  the flow and read earlier by a hoisted function. A negative case proves it can fail.
+- (b) The whole workflow body executed in file order, as the Workflow runtime runs it,
+  from: an implement ledger whose implementer halts with a stop report; a spec ledger
+  driven to `CORRECTION_FAILED`; and a bare run entering each of the seven phases. Each run
+  must raise no `ReferenceError`. Covers exactly the paths those runs reach.
+- Shown red on the pre-fix source and green after: on 0.5.0, (a) and the implement runs
+  fail; on 0.4.1, (a), the implement runs and the `CORRECTION_FAILED` run fail; all pass
+  on 0.5.1.
+
+The entry stays **open**. `skills/expert-defect-correction/` closes a defect only after the
+fix is verified from the deployed copy. 0.5.1 is not deployed until it is merged and
+installed, so `state` and `fixed_in` are set then, from the installed cache.
