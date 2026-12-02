@@ -84,9 +84,9 @@ const GATE = {
 // The rule this is one instance of: this file is ONE script body run top to bottom, so a
 // top-level const/let/class is uninitialized until execution reaches it. Nothing below the
 // main flow's final `return` is ever reached. Top-level bindings therefore live above the
-// main flow; only hoisted `function` declarations may sit below it. Structural T-35 fails
-// on any line below that return other than a function declaration, comment or blank line,
-// and executes the flow on the paths where both known instances were read.
+// main flow; only hoisted `function` declarations may sit below it. Structural T-35 runs
+// the flow to its final return and fails if any top-level binding is still uninitialized
+// there, and executes the flow on the paths where both known instances were read.
 const CORRECTION_FAILED_TEXT = {
   fix_site_regression: 'a correction broke the section it edited',
   unclosed_class: 'a correction closed the named instance and the same standard was violated elsewhere',

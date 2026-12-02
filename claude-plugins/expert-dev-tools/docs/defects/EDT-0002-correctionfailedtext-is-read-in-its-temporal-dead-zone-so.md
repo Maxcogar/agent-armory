@@ -90,21 +90,32 @@ could not see the second.
 - Sites changed: `needsActivationRedispatch`, moved above the main flow next to
   `CORRECTION_FAILED_TEXT`. The sweep returns no sites after the change.
 
-**Checks (0.5.1), `T-35`, by position and execution rather than by name.**
+**Checks (0.5.1), `T-35`, by initialization state and execution rather than by name or text.**
 
-- (a) Below the main flow's terminal `return`, the file may hold only blank lines, comment
-  lines, and `function` / `async function` declarations whose header and closing brace are
-  at column 0. Any other line fails, whatever its syntax (`const`, `let`, `class`, `var`,
-  `export const`, an indented top-level statement). It relies on the file's column-0
-  convention for top-level code and fails, rather than passes, where that is broken. It
-  does not cover a binding declared inside the flow and read earlier by a hoisted function.
-  Six negative cases, one per form named, prove it can fail.
-- (b) The whole workflow body executed in file order, as the Workflow runtime runs it, with
-  every stubbed agent return shaped to the schema it is dispatched with: an implement ledger
-  whose implementer halts with an `ENVIRONMENT-BLOCKED` stop report (ends at the
-  `risk_override` gate); a spec ledger driven to `CORRECTION_FAILED` (ends at
+- (a) Every top-level binding is initialized when the flow reaches its final `return`. Both
+  halves come from V8, not from reading the source text. Which names are top-level
+  bindings: an added top-level `var X` is a redeclaration error exactly when `X` is a
+  top-level `let`/`const`/`class`, and an added `let X` is one when `X` is any top-level
+  binding. Whether each is initialized: the body runs, with one probe statement prepended,
+  on a ledger whose phase is unknown, so the flow falls through to its final `return`
+  (asserted from that return's own gate text). A `let`/`const`/`class` that still throws
+  `ReferenceError` there, or a `var`/function that is still `undefined`, fails. On 0.5.1 it
+  finds 80 bindings, 54 of them `let`/`const`/`class`, the same count the sweep found. It does
+  not cover a binding declared above the final `return` but read earlier by a hoisted
+  function; (b) covers that on the paths it runs. Nine negative cases prove it can fail:
+  `const`, `let`, `class`, `var`, `export const` and an indented `const` below the return,
+  plus the three forms that passed the earlier text-based predicate (a comment before the
+  declaration, a declaration after a one-line function, an unbalanced `(` inside the final
+  return's string).
+- (b) The whole workflow body executed in file order, as the Workflow runtime runs it: an
+  implement ledger whose implementer halts with an `ENVIRONMENT-BLOCKED` stop report (ends
+  at the `risk_override` gate); a spec ledger driven to `CORRECTION_FAILED` (ends at
   `non_convergence` with a diagnosis); and a bare run entering each of the seven phases. Each
-  run must raise no `ReferenceError`. Covers exactly the paths those runs reach.
+  run must raise no `ReferenceError`. Covers exactly the paths those runs reach. Every
+  answered stub return is validated against the schema its own dispatch declares, by a
+  validator that rejects schema keywords it does not know; a negative case proves it rejects
+  a boolean where the schema declares a string. A dispatch the stub map does not answer gets
+  `null`.
 - Shown red on the pre-fix source and green after: on 0.5.0, (a) and the implement runs
   fail; on 0.4.1, (a), the implement runs and the `CORRECTION_FAILED` run fail; all pass
   on 0.5.1.
