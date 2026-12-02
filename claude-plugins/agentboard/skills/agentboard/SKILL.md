@@ -101,7 +101,7 @@ The right startup sequence depends on which workflow you're about to do (see §0
 
 **Phase-based project work (4a-5a):**
 
-4a. **List projects** — `agentboard_list_projects` to see existing projects. If you're starting fresh, `agentboard_create_project` with `name`, `project_type`, `idea`, `target_project_path`.
+4a. **List projects** — `agentboard_list_projects` to see existing projects (pass `app_id` to see only one app's projects). If you're starting fresh, `agentboard_create_project` with `app_id` (from `agentboard_list_apps`), `name`, `project_type`, `idea`, `target_project_path`.
 5a. **Claim next task** — `agentboard_get_next_task` with your project ID and `agent_id`. The response tells you what to do next: a new milestone to fill (proceed to §3.2 milestone workflow), an in-progress task to resume, a submitted document awaiting human review (wait), or no tasks available (404 — you may be done with this phase).
 
 **Workspace-board work (4b-5b):**
@@ -127,9 +127,9 @@ The right startup sequence depends on which workflow you're about to do (see §0
 
 | Tool | Purpose | Key Parameters |
 |---|---|---|
-| `agentboard_list_projects` | List all projects | None |
+| `agentboard_list_projects` | List projects, across all apps or for one app | `app_id?`: app UUID from `agentboard_list_apps`. With it, only that app's projects are returned; an unknown app UUID returns `[]`; a value that is not a UUID is rejected before any request is made. Without it, every app's projects are returned. Newest first; each row carries its `app_id`. |
 | `agentboard_get_project` | Get project details | `project_id` |
-| `agentboard_create_project` | Create a new project | `agent_id`, `name`, `project_type`, `idea`, `target_project_path?` |
+| `agentboard_create_project` | Create a new project | `app_id` (required; the app the project belongs to, from `agentboard_list_apps`), `agent_id`, `name`, `project_type`, `idea`, `target_project_path?` |
 | `agentboard_advance_phase` | Move to next phase | `project_id`, `agent_id`. **Agents only call this during implementation phases (10-12).** During doc phases (2-9), the human advances the phase after approving the document. |
 | `agentboard_revert_phase` | Go back one phase | `project_id`, `agent_id`. Destructive. |
 
@@ -399,6 +399,7 @@ There are two shapes depending on which workflow you're in (§0). Both share the
 
 ```
 agentboard_create_project(
+  app_id="550e8400-e29b-41d4-a716-446655440000",
   agent_id="my-agent",
   name="Website Redesign",
   project_type="new_feature",
@@ -406,6 +407,8 @@ agentboard_create_project(
   target_project_path="/path/to/website-repo"
 )
 ```
+
+`app_id` is required: the project is created under that app. Get it from `agentboard_list_apps`.
 
 This creates: the project at phase 1, all phase documents (templates), and milestone tasks for phases 1-8. Phase 1 milestone is auto-completed; Phase 2 milestone starts as `ready`.
 
