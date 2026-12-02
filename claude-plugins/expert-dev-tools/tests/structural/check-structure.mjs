@@ -865,8 +865,54 @@ check('T-18 the scope check is dispatched to the verifier under one label',
              'it counted are the document gates. The label reports what is counted.',
       },
     ];
+    // A check whose TEXT predicate was replaced by one that tests the defect class
+    // itself is a fourth case. It is not "strictly stronger" input for input: the old
+    // predicate flagged some lines that are not the class, and the new one does not.
+    // Filing it above would falsify that list's contract, so it is declared here, and
+    // each entry names what the old predicate flagged that the new one does not.
+    const RETARGETED_TO_THE_CLASS = [
+      // ---- 0.5.1 review round 2, findings 1 and 3: both text predicates for T-35(a)
+      // (1cc5717: column-0 const/let/class after the last column-0 return; 118bbe5: any
+      // line below that return other than a function, comment or blank, after skipping
+      // a bracket-balanced continuation) were bypassed by compilable sources, and the
+      // 118bbe5 one missed a case the 1cc5717 one caught (an unbalanced `(` inside the
+      // final return's string). Both are replaced by an initialization check read from
+      // V8: which names are top-level bindings comes from V8's redeclaration errors, and
+      // whether each is initialized comes from running the flow to its final return.
+      {
+        was: 'T-' + "35 no top-level const/let/class is declared after the main flow's final return${late && late.length ? ",
+        // the guard captures a template label up to its first inner backtick, so this is the
+        // captured form of the live label
+        now: 'T-' + '35 every top-level binding is initialized when the flow reaches its final return (${a.err || ',
+        why: 'catches every top-level let/const/class below the final return in any syntax, '
+             + 'which the old predicate did not; it no longer flags a column-0 const that sits '
+             + 'inside a function body, which is not a top-level binding.',
+      },
+      {
+        was: 'T-' + '35-neg the position check FAILS on a source with a const appended after the final return (it can fail)',
+        now: 'T-' + '35-neg the initialization check FAILS on a source with "${form}" declared below the final return',
+        why: 'the one const case is kept as the first of nine, which add the forms that '
+             + 'defeated both text predicates.',
+      },
+      {
+        was: 'T-' + "35 below the main flow's final return there are only hoisted function declarations, comments and blank lines${late && late.length ? ",
+        // the guard captures a template label up to its first inner backtick, so this is the
+        // captured form of the live label
+        now: 'T-' + '35 every top-level binding is initialized when the flow reaches its final return (${a.err || ',
+        why: 'catches the three compilable forms the old predicate passed (a comment before '
+             + 'the declaration, a declaration after a one-line function, an unbalanced bracket '
+             + 'in the final return). It no longer flags a non-declaration statement below the '
+             + 'final return (for example `foo()`): that is dead code, not a read before '
+             + 'initialization, so it is not the class this check exists for.',
+      },
+      {
+        was: 'T-' + '35-neg the position check FAILS on a source with "${form}" appended below the final return',
+        now: 'T-' + '35-neg the initialization check FAILS on a source with "${form}" declared below the final return',
+        why: 'the six forms are kept and three are added, the ones round 2 showed passing.',
+      },
+    ];
     const supersededBy = new Map(
-      [...REPLACED_BY_STRENGTHENING, ...RENAMED_LABELS].map((r) => [r.was, r.now]));
+      [...REPLACED_BY_STRENGTHENING, ...RENAMED_LABELS, ...RETARGETED_TO_THE_CLASS].map((r) => [r.was, r.now]));
     // The guard's predicate, named so the T-A2f cases below exercise THIS function
     // rather than a copy of it. A copy could drift into passing while the live
     // guard rots — the defect class this whole plan exists to close.
@@ -2621,7 +2667,8 @@ check('T-24 scope-check: no time-based exemption in the scope rules (semantic, r
 
   // EDT-0002: gateEscalation() is hoisted and is called from the first document gate.
   // Declared below the main flow, the constant it reads is in its temporal dead zone and
-  // every CORRECTION_FAILED / NON_CONVERGENCE threw before the diagnostician could run.
+  // every CORRECTION_FAILED escalation threw before the diagnostician could run. This pins
+  // one name; T-35 covers the class.
   const declLine = lines.findIndex((l) => l.startsWith('const CORRECTION_FAILED_TEXT')) + 1;
   const callLines = lines.map((l, i) => (/await gateEscalation\(/.test(l) ? i + 1 : 0)).filter(Boolean);
   check(`T-34 CORRECTION_FAILED_TEXT is declared before every gateEscalation call (decl ${declLine}, first call ${callLines[0] || '?'})`,
@@ -2659,6 +2706,188 @@ check('T-24 scope-check: no time-based exemption in the scope rules (semantic, r
     const between = start >= 0 && authoring > start ? wf.slice(start, authoring) : '';
     check(`T-34 the ${cur} phase consults registeredArtifact before authoring (resume must not re-author)`,
       between.includes(`registeredArtifact('${role}')`));
+  }
+}
+
+// ---- T-35: the EDT-0002 class — top-level bindings read before initialization ----
+// EDT-0002 was one instance of a class: the workflow is one script body run top to
+// bottom, so a top-level const/let/class is uninitialized until execution reaches its
+// declaration. Anything declared below the main flow's final `return` is never
+// initialized during a segment, and any read of it, from the flow or from a hoisted
+// function, throws ReferenceError. T-34 checked one name; 0.5.0 shipped with a second
+// (needsActivationRedispatch, read by the implement phase). These checks are by
+// initialization state and by execution, never by name and never by reading the text.
+{
+  const wf = rd('workflows/expert-lifecycle.js').replace(/\r\n/g, '\n');
+  const AsyncFn = Object.getPrototypeOf(async function () {}).constructor;
+  const PARAMS = ['args', 'agent', 'phase', 'parallel', 'budget'];
+  const runBody = (body, ledger, answers, extra = {}, onDispatch = () => {}) => {
+    const dispatched = [];
+    const agent = async (_p, o = {}) => {
+      dispatched.push(o.label);
+      const has = Object.prototype.hasOwnProperty.call(answers, o.label);
+      if (has) onDispatch(o, answers[o.label]);
+      return has ? answers[o.label] : null;
+    };
+    return new AsyncFn(...PARAMS, body)({ ledger, ...extra }, agent, () => {}, async (fs) => Promise.all(fs.map((f) => f())), { spent: () => 0 })
+      .then((r) => ({ r, dispatched, err: null }), (e) => ({ r: null, dispatched, err: e }));
+  };
+  const sweepEmpty = { feedback_dispositions: [] };
+
+  // (a) Every top-level binding is initialized by the time the flow reaches its last
+  // statement. Both halves are read from V8, not from the source text:
+  //  - WHICH names are top-level bindings: a top-level `var X` added to the body is an
+  //    early SyntaxError ("Identifier 'X' has already been declared") exactly when X is a
+  //    top-level let/const/class; a top-level `let X` is one when X is any top-level
+  //    binding (also var or function). Every identifier-shaped token in the file is a
+  //    candidate, and the names are harvested from those errors one at a time.
+  //  - WHETHER each is initialized: the body runs, with one probe statement prepended that
+  //    can read any binding by name, on a ledger whose phase is unknown, so the flow falls
+  //    through every phase to its final `return` (asserted, from that return's own gate
+  //    text). A let/const/class that still throws ReferenceError there was never reached;
+  //    a var or function that is still undefined was never assigned.
+  // Covers: every top-level binding of the strict body, whatever its syntax or position
+  //   in the text, on the one run that reaches the final return.
+  // Does NOT cover: a binding declared above the final return but read before its
+  //   declaration by a hoisted function called earlier; (b) covers that on the paths it
+  //   executes and no others. A var assigned undefined on purpose would fail here (closed).
+  const t35a = async (src0) => {
+    const src = src0.replace(/^export /gm, '');
+    const strictBody = '"use strict";\n' + src;
+    try { new AsyncFn(...PARAMS, strictBody); } catch (e) { return { err: `the workflow does not compile: ${e.message}` }; }
+    const cands = [...new Set(src.match(/[A-Za-z_$][\w$]*/g))]
+      .filter((n) => !PARAMS.includes(n) && n !== '__T35')
+      .filter((n) => { try { new AsyncFn(`"use strict"; let ${n};`); return true; } catch { return false; } });
+    const harvest = (kw) => {
+      const found = new Set();
+      let left = [...cands];
+      while (left.length) {
+        try { new AsyncFn(...PARAMS, `${strictBody}\n;${kw} ${left.join(', ')};`); return found; } catch (e) {
+          const m = e instanceof SyntaxError && /^Identifier '([^']+)' has already been declared$/.exec(e.message);
+          if (!m || !left.includes(m[1])) throw new Error(`name harvest (${kw}) stopped on: ${e.message}`);
+          found.add(m[1]);
+          left = left.filter((n) => n !== m[1]);
+        }
+      }
+      return found;
+    };
+    let lexical, all;
+    try { lexical = harvest('var'); all = harvest('let'); } catch (e) { return { err: e.message }; }
+    const probed = '"use strict";\nglobalThis.__T35 = (n) => { try { return { v: eval(n) }; } catch (e) { return { e }; } };\n' + src;
+    const x = await runBody(probed, { phase: '__t35_no_such_phase__', revision: 1, task: 't', task_verbatim: 'Build it.', artifact_index: [] }, { 'feedback-sweep': sweepEmpty });
+    const probe = globalThis.__T35;
+    delete globalThis.__T35;
+    const reached = !x.err && !!(x.r && x.r.gate && /Unknown lifecycle phase "__t35_no_such_phase__"/.test(x.r.gate.what_happened || ''));
+    if (!reached) return { err: `the run did not reach the final return (${x.err ? `${x.err.name}: ${x.err.message}` : 'no fallthrough gate'})` };
+    const uninit = [];
+    for (const n of all) {
+      const p = probe(n);
+      if (lexical.has(n)) { if (p.e) uninit.push(`${n} (let/const/class, ${p.e.name})`); }
+      else if (p.e || p.v === undefined) uninit.push(`${n} (var/function, ${p.e ? p.e.name : 'undefined'})`);
+    }
+    return { lexical: lexical.size, all: all.size, uninit };
+  };
+  const a = await t35a(wf);
+  check(`T-35 every top-level binding is initialized when the flow reaches its final return (${a.err || `${a.all} bindings, ${a.lexical} of them let/const/class; uninitialized: ${a.uninit.join('; ') || 'none'}`})`,
+    !a.err && a.lexical > 0 && a.uninit.length === 0);
+  // Negative cases: the check FAILS on each form, including the three that defeated the
+  // text-based predicate it replaced (a comment before the declaration, a declaration
+  // after a one-line function, an unbalanced bracket inside the final return's string).
+  const finalReturnText = 'Unknown lifecycle phase';
+  const at = wf.lastIndexOf(finalReturnText);
+  for (const [form, mutated] of [
+    ['const', wf + '\nconst T35_PROBE = 1\n'], ['let', wf + '\nlet T35_PROBE = 1\n'], ['class', wf + '\nclass T35_PROBE {}\n'],
+    ['var', wf + '\nvar T35_PROBE = 1\n'], ['export const', wf + '\nexport const T35_PROBE = 1\n'], ['indented const', wf + '\n  const T35_PROBE = 1\n'],
+    ['/* note */ const', wf + '\n/* note */ const T35_PROBE = 1\n'],
+    ['function t35q() { return 1 }; const', wf + '\nfunction t35q() { return 1 }; const T35_PROBE = 1\n'],
+    ['an unbalanced ( in the final return, then const', at < 0 ? null : wf.slice(0, at) + 'inspect the ledger ( ' + wf.slice(at) + '\nconst T35_PROBE = 1\n']]) {
+    const neg = mutated === null ? { err: 'final return text not found' } : await t35a(mutated);
+    check(`T-35-neg the initialization check FAILS on a source with "${form}" declared below the final return`,
+      !neg.err && neg.uninit.length === a.uninit.length + 1 && neg.uninit.some((u) => u.startsWith('T35_PROBE ')));
+  }
+
+  // (b) Execution, in file order: the whole workflow body run as the Workflow runtime
+  // runs it ("use strict", export stripped, args/agent/phase/parallel/budget supplied),
+  // from ledgers that drive the paths where each known instance was read. A
+  // ReferenceError on any of them is this class. Covers exactly these paths.
+  // Every answered stub return is validated against the schema its dispatch declares
+  // (o.schema), so a run follows a path a real return can take; a dispatch the map does
+  // not answer gets null.
+  const body = '"use strict";\n' + wf.replace(/^export /gm, '');
+  const HEX = 'a'.repeat(64);
+  const SPEC = 'docs/specs/s.md', ARCH = 'docs/architecture/a.md', PLAN = 'docs/plans/p.md';
+  // A validator for the schema keywords the workflow uses. A keyword it does not know is
+  // itself a violation, so a schema that grows a new keyword fails here, not silently.
+  const KNOWN = new Set(['type', 'required', 'properties', 'items', 'enum', 'minItems', 'additionalProperties', 'pattern', 'maxLength']);
+  const violations = (s, v, at = '$') => {
+    const out = [];
+    for (const k of Object.keys(s)) if (!KNOWN.has(k)) out.push(`${at}: schema keyword "${k}" not supported by this validator`);
+    const t = s.type;
+    const isT = { object: (x) => x !== null && typeof x === 'object' && !Array.isArray(x), array: Array.isArray, string: (x) => typeof x === 'string',
+      boolean: (x) => typeof x === 'boolean', integer: Number.isInteger, number: (x) => typeof x === 'number' };
+    if (t && !(isT[t] || (() => false))(v)) { out.push(`${at}: expected ${t}, got ${JSON.stringify(v)}`); return out; }
+    if (s.enum && !s.enum.includes(v)) out.push(`${at}: ${JSON.stringify(v)} not in ${JSON.stringify(s.enum)}`);
+    if (typeof v === 'string' && s.pattern && !new RegExp(s.pattern).test(v)) out.push(`${at}: ${JSON.stringify(v)} does not match ${s.pattern}`);
+    if (typeof v === 'string' && s.maxLength != null && v.length > s.maxLength) out.push(`${at}: longer than ${s.maxLength}`);
+    if (Array.isArray(v)) {
+      if (s.minItems != null && v.length < s.minItems) out.push(`${at}: fewer than ${s.minItems} items`);
+      if (s.items) v.forEach((e, i) => out.push(...violations(s.items, e, `${at}[${i}]`)));
+    }
+    if (isT.object(v)) {
+      for (const r of s.required || []) if (!(r in v)) out.push(`${at}: missing required "${r}"`);
+      for (const [k, e] of Object.entries(v)) {
+        if (s.properties && s.properties[k]) out.push(...violations(s.properties[k], e, `${at}.${k}`));
+        else if (s.additionalProperties === false) out.push(`${at}: unexpected property "${k}"`);
+      }
+    }
+    return out;
+  };
+  const fixtureFaults = [];
+  const runFlow = (ledger, answers, extra = {}) => runBody(body, ledger, answers, extra, (o, ans) => {
+    if (!o.schema) fixtureFaults.push(`${o.label}: dispatch declares no schema`);
+    else for (const v of violations(o.schema, ans)) fixtureFaults.push(`${o.label} ${v}`);
+  });
+  const isRef = (x) => !!x.err && x.err.name === 'ReferenceError';
+
+  // implement: the implementer halts with an honest ENVIRONMENT-BLOCKED STOP REPORT. This
+  // reaches the skill-activation check, which is where 0.5.0 threw.
+  const impl = await runFlow({ phase: 'implement', revision: 20, task: 't', task_verbatim: 'Build it.', artifact_index: [
+    { role: 'spec', path: SPEC, sha256: HEX, approved_by_owner: true },
+    { role: 'architecture', path: ARCH, sha256: HEX },
+    { role: 'plan', path: PLAN, sha256: HEX, step_ids: ['S1'], element_count: 1, files_count: 1 }] },
+  { 'feedback-sweep': sweepEmpty,
+    implement: { status: 'halted', stop_report: { category: 'ENVIRONMENT-BLOCKED', step: 'S1', asserted: 'the build tool is installed', observed: 'command not found', recommendation: 'install the build tool' }, skill_activation: 'Launching skill: expert-dev-tools:expert-implement' } },
+  { plan_path: PLAN });
+  check(`T-35 exec: the implement phase runs past the skill-activation check without a ReferenceError${impl.err ? ` (threw ${impl.err.name}: ${impl.err.message})` : ''}`,
+    impl.dispatched.includes('implement') && !impl.err && !!impl.r);
+
+  // spec gate: a correction whose class sweep, re-executed independently, returns a site
+  // it did not report -> CORRECTION_FAILED -> gateEscalation, where 0.4.1 threw.
+  const cf = await runFlow({ phase: 'spec', revision: 14, task: 't', task_verbatim: 'Build it.', artifact_index: [{ role: 'spec', path: SPEC, sha256: HEX }] }, {
+    'feedback-sweep': sweepEmpty,
+    // an authoring answer too, so a source that re-authors on resume (pre-EDT-0001)
+    // still reaches the gate rather than passing this check by never getting there
+    spec: { status: 'completed', artifact_path: SPEC },
+    'review:spec:r1': { verdict: 'NEEDS_FIXES', findings: [{ classification: 'incomplete', standard: 'ISO/IEC/IEEE 29148 Complete', location: `${SPEC}:10-12` }] },
+    'revise:spec': { status: 'completed', sections_rederived: [{ location: `${SPEC}:10-14`, source: 'owner request', finding_addressed: 'f1',
+      class_sweep: { searched: 'unresolved placeholders', pattern: 'TBD', scope: SPEC, found: [`${SPEC}:10-14`], sites_changed: [`${SPEC}:10-14`] } }] },
+    'sweep-rerun': { checks: [{ cited_claim: 'TBD', re_execution: `${SPEC}:10-14, ${SPEC}:40-40`, match: true }] },
+    diagnose: { diagnosis: { problem: 'stub problem', root_cause: 'stub root cause', classification: 'owner_owned' } },
+  });
+  check(`T-35 exec: a forced CORRECTION_FAILED escalates with a diagnosis, no ReferenceError${cf.err ? ` (threw ${cf.err.name}: ${cf.err.message})` : ''}`,
+    !cf.err && !!(cf.r && cf.r.gate && cf.r.gate.diagnosis));
+  check(`T-35 exec fixtures: every answered stub return is valid under the schema its dispatch declares (${fixtureFaults.join('; ') || 'no violations'})`,
+    fixtureFaults.length === 0);
+  // The validator can fail: the round-2 fixture fault (searched: true where the schema
+  // types it a string) is a violation.
+  const badSweep = violations({ type: 'object', properties: { searched: { type: 'string' } } }, { searched: true });
+  check('T-35-neg the fixture validator FAILS a boolean where the schema declares a string', badSweep.length === 1);
+
+  // every phase entry, with no agent answers: whatever else a bare run does, it must not
+  // read an uninitialized binding on the way.
+  for (const ph of ['intake', 'spec', 'architecture', 'plan', 'implement', 'ground_truth', 'closeout']) {
+    const x = await runFlow({ phase: ph, revision: 1, task: 't', task_verbatim: 'Build it.', artifact_index: [] }, { 'feedback-sweep': sweepEmpty });
+    check(`T-35 exec: a bare run entering ${ph} reads no binding before its initialization${isRef(x) ? ` (threw ${x.err.message})` : ''}`, !isRef(x));
   }
 }
 
