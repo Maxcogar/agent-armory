@@ -46,7 +46,7 @@ re-run the generator.
 | id | severity | state | what | component |
 |---|---|---|---|---|
 | [EDT-0001](EDT-0001-resuming-a-document-phase-reauthors-its-artifact-from-scra.md) | critical | open | Resuming a document phase re-authors its artifact from scratch | `workflows/expert-lifecycle.js document-phase routing` |
-| [EDT-0002](EDT-0002-correctionfailedtext-is-read-in-its-temporal-dead-zone-so.md) | critical | open | CORRECTION_FAILED_TEXT is read in its temporal dead zone, so gate escalation throws | `workflows/expert-lifecycle.js gate escalation` |
+| [EDT-0002](EDT-0002-correctionfailedtext-is-read-in-its-temporal-dead-zone-so.md) | critical | open | Top-level constants are read in their temporal dead zone, so correction-failure escalation and every implement phase throw | `workflows/expert-lifecycle.js top-level declaration order (gate escalation, implement phase)` |
 | [EDT-0003](EDT-0003-sweepdiscrepancy-compares-location-strings-lexically-so-ho.md) | serious | open | sweepDiscrepancy compares location strings lexically, so honest sweeps fail and narrow ones pass | `workflows/expert-lifecycle.js sweepDiscrepancy` |
 | [EDT-0004](EDT-0004-a-pattern-hit-that-is-not-a-class-member-has-no-honest-dis.md) | serious | open | A pattern hit that is not a class member has no honest disposition | `PHASE_SCHEMA class_sweep contract + expert-correct/SKILL.md` |
 | [EDT-0005](EDT-0005-spec-scope-guidance-permits-reducing-below-the-capability.md) | serious | open | Spec scope guidance permits reducing below the capability envelope the owner stated | `skills/expert-spec/SKILL.md scope guidance` |
